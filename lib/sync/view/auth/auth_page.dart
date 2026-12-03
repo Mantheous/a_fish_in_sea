@@ -306,6 +306,8 @@ class _AuthPageState extends State<AuthPage> {
 final ButtonStyle _primaryButtonStyle = FilledButton.styleFrom(
   backgroundColor: SeaPalette.blue,
   foregroundColor: Colors.white,
+  disabledBackgroundColor: SeaPalette.blue,
+  disabledForegroundColor: Colors.white,
   minimumSize: const Size.fromHeight(50),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
   textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
