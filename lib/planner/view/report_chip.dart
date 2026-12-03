@@ -1,6 +1,8 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../service/calendar_report.dart';
+import 'plan_tile_drag.dart';
 
 const _liveColor = Color(0xFFFF5252);
 
@@ -31,6 +33,12 @@ class ReportChip extends StatelessWidget {
     this.onResizeUpdate,
     this.onResizeEnd,
     this.onResizeCancel,
+    this.onMoveStart,
+    this.onMoveUpdate,
+    this.onMoveEnd,
+    this.onMoveCancel,
+    this.moving = false,
+    this.onPointerSignal,
   });
 
   final ReportBlock block;
@@ -52,6 +60,20 @@ class ReportChip extends StatelessWidget {
   final VoidCallback? onResizeEnd;
   final VoidCallback? onResizeCancel;
 
+  /// Drag the body to move the whole reported interval, exactly like a plan
+  /// tile. Null keeps the chip tap/resize only (live recordings).
+  final ValueChanged<Offset>? onMoveStart;
+  final ValueChanged<Offset>? onMoveUpdate;
+  final VoidCallback? onMoveEnd;
+  final VoidCallback? onMoveCancel;
+
+  /// True while the body is being dragged, so the pointer keeps the grabbing
+  /// cursor and the chip paints as lifted.
+  final bool moving;
+
+  /// Optional signal handler for forwarding wheel scrolls to the plan grid.
+  final ValueChanged<PointerSignalEvent>? onPointerSignal;
+
   @override
   Widget build(BuildContext context) {
     final live = block.kind == ReportBlockKind.live;
@@ -60,214 +82,227 @@ class ReportChip extends StatelessWidget {
       button: true,
       selected: selected,
       label: '$title · $timeLabel',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Tooltip(
-          message:
-              '$title\n'
-              '$timeLabel'
-              '${selected && adjustable ? '\nDrag the white circles to adjust the time' : ''}'
-              '${!selected && onRecord != null && !live ? '\nPress ▶ to record another report for this task' : ''}'
-              '${selected && onRecord != null && !live ? '\nUse Record again in the report details to record another report' : ''}',
-          waitDuration: const Duration(milliseconds: 500),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final hitHeight = constraints.maxHeight;
-              final width = constraints.maxWidth;
-              final visual = visualHeight.isFinite ? visualHeight : hitHeight;
-              // Week view gives each report track half of a day cell. Keep
-              // the title visible in that narrow column; only collapse to
-              // a color bar when it can't fit even a short label.
-              final compact = width.isFinite && width < 44;
-              // Text decisions follow the painted bar, not the expanded hit
-              // area: a zero-minute report gets circles, but no room for text.
-              // A 12px title line plus the 3px top/bottom padding needs
-              // ~22px; a second (time) line adds ~17px.
-              final showText = !compact && (visual.isInfinite || visual >= 24);
-              final showTime =
-                  !compact &&
-                  (width.isInfinite || width >= 100) &&
-                  (visual.isInfinite || visual >= 42);
-              // The same threshold as event tiles: below ~12px there is no
-              // room for two grabbable circles. Short report chips now carry
-              // a taller hit area, so they pass this check too.
-              final showHandles =
-                  selected &&
-                  adjustable &&
-                  hitHeight.isFinite &&
-                  hitHeight >= 12 &&
-                  width.isFinite &&
-                  width >= 24;
-              // Selected chips hide the play badge: their resize handles own
-              // the top edge, and the panel card offers a full Record again
-              // button for the report that is now open.
-              final showRecord =
-                  !live &&
-                  block.recordable &&
-                  onRecord != null &&
-                  !showHandles &&
-                  (visual.isInfinite || visual >= 24);
-              final compactHandles =
-                  compact || (hitHeight.isFinite && hitHeight < 58);
-              final tightHandles =
-                  compactHandles && hitHeight.isFinite && hitHeight < 40;
-              // Center the painted bar inside a taller hit area so the bar
-              // still starts exactly at the reported time.
-              final visualTop = hitHeight.isFinite && visual.isFinite
-                  ? ((hitHeight - visual) / 2).clamp(0.0, hitHeight)
-                  : 0.0;
-              Widget? content;
-              if (showText) {
-                content = Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (live)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 3),
-                              child: Icon(
-                                Icons.fiber_manual_record,
-                                size: 12,
-                                color: _liveColor,
+      child: PlanTileDragArea(
+        enabled: onMoveStart != null,
+        onDragStart: onMoveStart,
+        onDragUpdate: onMoveUpdate,
+        onDragEnd: onMoveEnd,
+        onDragCancel: onMoveCancel,
+        onPointerSignal: onPointerSignal,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Tooltip(
+            message: '$title\n'
+                '$timeLabel'
+                '${selected && adjustable ? '\nDrag the body to move · drag the white circles to adjust the time' : ''}'
+                '${!selected && onRecord != null && !live ? '\nPress ▶ to record another report for this task' : ''}'
+                '${selected && onRecord != null && !live ? '\nUse Record again in the report details to record another report' : ''}'
+                '${block.sliced ? '\nContinues outside this day — tap to open the whole recording' : ''}',
+            waitDuration: const Duration(milliseconds: 500),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final hitHeight = constraints.maxHeight;
+                final width = constraints.maxWidth;
+                final visual = visualHeight.isFinite ? visualHeight : hitHeight;
+                // Week view gives each report track half of a day cell. Keep
+                // the title visible in that narrow column; only collapse to
+                // a color bar when it can't fit even a short label.
+                final compact = width.isFinite && width < 44;
+                // Text decisions follow the painted bar, not the expanded hit
+                // area: a zero-minute report gets circles, but no room for text.
+                // A 12px title line plus the 3px top/bottom padding needs
+                // ~22px; a second (time) line adds ~17px.
+                final showText = !compact && (visual.isInfinite || visual >= 24);
+                final showTime = !compact &&
+                    (width.isInfinite || width >= 100) &&
+                    (visual.isInfinite || visual >= 42);
+                // The same threshold as event tiles: below ~12px there is no
+                // room for two grabbable circles. Short report chips now carry
+                // a taller hit area, so they pass this check too.
+                final showHandles = selected &&
+                    adjustable &&
+                    hitHeight.isFinite &&
+                    hitHeight >= 12 &&
+                    width.isFinite &&
+                    width >= 24;
+                // Selected chips hide the play badge: their resize handles own
+                // the top edge, and the panel card offers a full Record again
+                // button for the report that is now open.
+                final showRecord = !live &&
+                    block.recordable &&
+                    onRecord != null &&
+                    !showHandles &&
+                    (visual.isInfinite || visual >= 24);
+                final compactHandles =
+                    compact || (hitHeight.isFinite && hitHeight < 58);
+                final tightHandles =
+                    compactHandles && hitHeight.isFinite && hitHeight < 40;
+                // Center the painted bar inside a taller hit area so the bar
+                // still starts exactly at the reported time.
+                final visualTop = hitHeight.isFinite && visual.isFinite
+                    ? ((hitHeight - visual) / 2).clamp(0.0, hitHeight)
+                    : 0.0;
+                Widget? content;
+                if (showText) {
+                  content = Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 3, 6, 3),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (live)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 3),
+                                child: Icon(
+                                  Icons.fiber_manual_record,
+                                  size: 12,
+                                  color: _liveColor,
+                                ),
+                              )
+                            else if (showRecord)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: _playBadge(),
                               ),
-                            )
-                          else if (showRecord)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: _playBadge(),
+                            if (block.kind == ReportBlockKind.timer)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 3),
+                                child: Icon(
+                                  Icons.timer_outlined,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            if (block.kind == ReportBlockKind.accepted)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 3),
+                                child: Icon(
+                                  Icons.fact_check,
+                                  size: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            Flexible(
+                              child: Text(
+                                block.title.isEmpty ? 'Report' : block.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
-                          if (block.kind == ReportBlockKind.timer)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 3),
-                              child: Icon(
-                                Icons.timer_outlined,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                            ),
-                          if (block.kind == ReportBlockKind.accepted)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 3),
-                              child: Icon(
-                                Icons.fact_check,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                            ),
-                          Flexible(
-                            child: Text(
-                              block.title.isEmpty ? 'Report' : block.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                          ],
+                        ),
+                        if (showTime) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            timeLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
                             ),
                           ),
                         ],
-                      ),
-                      if (showTime) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          timeLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                          ),
-                        ),
                       ],
-                    ],
-                  ),
+                    ),
+                  );
+                }
+                return Stack(
+                  // Nothing (the circles included) may paint outside the
+                  // chip's hit area.
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    Positioned(
+                      top: visualTop,
+                      left: 0,
+                      right: 0,
+                      height: visual.isFinite ? visual : null,
+                      child: Container(
+                        key: ValueKey('report-chip:${block.displayId}'),
+                        margin: EdgeInsets.symmetric(
+                          vertical: visual >= 6 ? 1 : 0,
+                        ),
+                        decoration: BoxDecoration(
+                          color: live ? color : color.withValues(alpha: 0.75),
+                          borderRadius: BorderRadius.circular(6),
+                          border: live
+                              ? Border.all(color: _liveColor, width: 2)
+                              : selected
+                              ? Border.all(color: Colors.white, width: 2)
+                              : null,
+                          boxShadow: moving
+                              ? const [
+                                  BoxShadow(
+                                    color: Colors.black54,
+                                    blurRadius: 10,
+                                    offset: Offset(0, 3),
+                                  ),
+                                ]
+                              : selected
+                              ? const [
+                                  BoxShadow(
+                                    color: Colors.black38,
+                                    blurRadius: 4,
+                                    offset: Offset(0, 1),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: content == null
+                            ? const SizedBox.shrink()
+                            : ClipRect(child: content),
+                      ),
+                    ),
+                    if (showHandles)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: SizedBox(
+                            width: compactHandles ? 40 : 48,
+                            child: _resizeHandle(
+                              top: true,
+                              compact: compactHandles,
+                              tight: tightHandles,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (showHandles)
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: Center(
+                          child: SizedBox(
+                            width: compactHandles ? 40 : 48,
+                            child: _resizeHandle(
+                              top: false,
+                              compact: compactHandles,
+                              tight: tightHandles,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (selected &&
+                        onDelete != null &&
+                        (hitHeight.isInfinite || hitHeight >= 12) &&
+                        (width.isInfinite || width >= 28))
+                      Positioned(top: 1, right: 1, child: _deleteBadge()),
+                  ],
                 );
-              }
-              return Stack(
-                // Nothing (the circles included) may paint outside the
-                // chip's hit area.
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  Positioned(
-                    top: visualTop,
-                    left: 0,
-                    right: 0,
-                    height: visual.isFinite ? visual : null,
-                    child: Container(
-                      key: ValueKey('report-chip:${block.displayId}'),
-                      margin: EdgeInsets.symmetric(
-                        vertical: visual >= 6 ? 1 : 0,
-                      ),
-                      decoration: BoxDecoration(
-                        color: live ? color : color.withValues(alpha: 0.75),
-                        borderRadius: BorderRadius.circular(6),
-                        border: live
-                            ? Border.all(color: _liveColor, width: 2)
-                            : selected
-                            ? Border.all(color: Colors.white, width: 2)
-                            : null,
-                        boxShadow: selected
-                            ? const [
-                                BoxShadow(
-                                  color: Colors.black38,
-                                  blurRadius: 4,
-                                  offset: Offset(0, 1),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: content == null
-                          ? const SizedBox.shrink()
-                          : ClipRect(child: content),
-                    ),
-                  ),
-                  if (showHandles)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: SizedBox(
-                          width: compactHandles ? 40 : 48,
-                          child: _resizeHandle(
-                            top: true,
-                            compact: compactHandles,
-                            tight: tightHandles,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (showHandles)
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: SizedBox(
-                          width: compactHandles ? 40 : 48,
-                          child: _resizeHandle(
-                            top: false,
-                            compact: compactHandles,
-                            tight: tightHandles,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (selected &&
-                      onDelete != null &&
-                      (hitHeight.isInfinite || hitHeight >= 12) &&
-                      (width.isInfinite || width >= 28))
-                    Positioned(top: 1, right: 1, child: _deleteBadge()),
-                ],
-              );
-            },
+              },
+            ),
           ),
         ),
       ),

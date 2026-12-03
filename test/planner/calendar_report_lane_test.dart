@@ -471,7 +471,17 @@ void main() {
         find.byKey(acceptedReportKey('selected-report', 'r1')),
         findsOneWidget,
       );
-      expect(find.text('9:05 AM – 9:50 AM · 45m'), findsOneWidget);
+      // The panel leads with the tapped report, not just the event, and the
+      // reported interval is corrected right there (no dial, no second
+      // dialog): explicit start/end fields plus one-tap nudges.
+      expect(
+        find.byKey(const ValueKey('report-time-start')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('report-time-end')), findsOneWidget);
+      expect(find.text('9:05 AM'), findsOneWidget);
+      expect(find.text('9:50 AM'), findsOneWidget);
+      expect(find.byKey(const ValueKey('report-length:+15')), findsOneWidget);
     });
 
     testWidgets('play on a report chip records another report for the task', (

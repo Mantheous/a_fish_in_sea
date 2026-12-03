@@ -1,7 +1,7 @@
 import 'package:a_fish_in_sea/reporting/bloc/reporting_cubit.dart';
 import 'package:a_fish_in_sea/reporting/model/reported_entry.dart';
 import 'package:a_fish_in_sea/reporting/view/reported_entry_editor.dart';
-import 'package:a_fish_in_sea/reporting/view/time_range_dial.dart';
+import 'package:a_fish_in_sea/reporting/view/report_time_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,10 +52,10 @@ void main() {
       }
       await tester.enterText(find.byType(TextField), 'Late work renamed');
       if (scenario == 'edit end') {
-        // Exercise the dial's shared update path used by both time controls.
+        // Exercise the shared correction path both time controls use.
         tester
-            .widget<TimeRangeDial>(find.byType(TimeRangeDial))
-            .onEndChanged(const TimeOfDay(hour: 1, minute: 0));
+            .widget<ReportTimeEditor>(find.byType(ReportTimeEditor))
+            .onChanged(start, DateTime(2027, 1, 1, 1));
         await tester.pump();
       }
       await tester.tap(find.text('Save'));

@@ -337,10 +337,11 @@ class CalendarProjection {
       reportBlocksByDay = const {};
       return;
     }
-    final grouped = groupReportBlocksByDay(blocks);
     final byDay = <DateTime, List<ReportBlock>>{};
     for (final visible in days) {
       final day = DateTime(visible.year, visible.month, visible.day);
+      final dayStart = day;
+      final dayEnd = DateTime(day.year, day.month, day.day + 1);
       final gridStart = DateTime(
         day.year,
         day.month,
@@ -355,11 +356,33 @@ class CalendarProjection {
         0,
         (endHour * 60).round(),
       );
-      byDay[day] = [
-        for (final block in grouped[day] ?? const <ReportBlock>[])
-          if (block.end.isAfter(gridStart) && block.start.isBefore(gridEnd))
-            block,
-      ];
+      final slices = <ReportBlock>[];
+      for (final block in blocks) {
+        final startsToday =
+            block.start.year == day.year &&
+            block.start.month == day.month &&
+            block.start.day == day.day;
+        if (!startsToday) {
+          // A recording is also drawn on the later days it covers, so an
+          // overnight run shows up on the morning it ended instead of
+          // vanishing. Those continuations are read-only slices: the whole
+          // recording is corrected from the day it started.
+          if (!block.end.isAfter(dayStart) || !block.start.isBefore(dayEnd)) {
+            continue;
+          }
+          final slice = reportBlockSlice(block, dayStart, dayEnd);
+          if (!slice.end.isAfter(gridStart) || !slice.start.isBefore(gridEnd)) {
+            continue;
+          }
+          slices.add(slice);
+          continue;
+        }
+        if (!block.end.isAfter(gridStart) || !block.start.isBefore(gridEnd)) {
+          continue;
+        }
+        slices.add(block);
+      }
+      byDay[day] = slices;
     }
     reportBlocksByDay = byDay;
   }

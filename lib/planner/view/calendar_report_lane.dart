@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -57,6 +58,7 @@ class ReportLaneView extends StatefulWidget {
     this.onDeleted,
     this.isRtl = false,
     this.pixelsPerMinute,
+    this.onPointerSignal,
   });
 
   /// The day's report blocks, already ordered by start time.
@@ -94,6 +96,9 @@ class ReportLaneView extends StatefulWidget {
   /// its height (standalone use, where the lane *is* a whole day tall).
   final double? pixelsPerMinute;
 
+  /// Optional signal handler for forwarding wheel scrolls to the plan grid.
+  final ValueChanged<PointerSignalEvent>? onPointerSignal;
+
   @override
   State<ReportLaneView> createState() => _ReportLaneViewState();
 }
@@ -107,8 +112,16 @@ class _ReportLaneViewState extends State<ReportLaneView> {
   bool _dragTop = true;
   double _dragDy = 0;
   double _dragPxPerMinute = 1;
+  Offset? _dragInitialPosition;
+
+  /// True while the chip body (not an edge circle) is being dragged, which
+  /// moves the whole reported interval instead of resizing one edge.
+  bool _dragIsMove = false;
 
   bool get _dragging => _dragBase != null && _dragPreview != null;
+
+  /// Display id of the chip whose body is under the pointer drag.
+  String? get _movingId => _dragIsMove ? _dragBase?.displayId : null;
 
   DateTime get _gridStart => DateTime(
     widget.day.year,
@@ -158,8 +171,66 @@ class _ReportLaneViewState extends State<ReportLaneView> {
       _dragBase = base;
       _dragPreview = base;
       _dragTop = top;
+      _dragIsMove = false;
       _dragDy = 0;
       _dragPxPerMinute = pxPerMinute <= 0 ? 1 : pxPerMinute;
+    });
+  }
+
+  /// Body drag: move the whole reported interval, keeping its length, the
+  /// same way dragging a plan tile moves the plan.
+  void _beginMoveDrag(ReportBlock block, double pxPerMinute, Offset position) {
+    if (block.kind == ReportBlockKind.live) return;
+    setState(() {
+      _dragBase = block;
+      _dragPreview = block;
+      _dragIsMove = true;
+      _dragInitialPosition = position;
+      _dragDy = 0;
+      _dragPxPerMinute = pxPerMinute <= 0 ? 1 : pxPerMinute;
+    });
+  }
+
+  /// Wall-clock minute arithmetic: the ruler is a clock, so a 45-minute
+  /// report stays 45 minutes across a daylight-saving change.
+  static DateTime _shift(DateTime time, int minutes) => DateTime(
+    time.year,
+    time.month,
+    time.day,
+    time.hour,
+    time.minute,
+    time.second,
+    time.millisecond,
+    time.microsecond + minutes * 60000000,
+  );
+
+  void _updateMoveDrag(Offset globalPosition) {
+    final base = _dragBase;
+    final initial = _dragInitialPosition;
+    if (base == null || initial == null) return;
+    _dragDy = globalPosition.dy - initial.dy;
+    final minutes = _dragDy / _dragPxPerMinute;
+    final length = base.end.difference(base.start).inMinutes;
+    final dayStart = DateTime(
+      widget.day.year,
+      widget.day.month,
+      widget.day.day,
+    );
+    final dayEnd = DateTime(dayStart.year, dayStart.month, dayStart.day + 1);
+    final start = _shift(base.start, minutes.round());
+    // Keep the full report inside the day.
+    final latest = _shift(dayEnd, -length);
+    var clampedStart = start;
+    if (clampedStart.isBefore(dayStart)) clampedStart = dayStart;
+    if (clampedStart.isAfter(latest)) clampedStart = latest;
+    final end = _shift(clampedStart, length < 1 ? 1 : length);
+    setState(() {
+      _dragPreview = resizedReportBlock(
+        base,
+        newStart: clampedStart,
+        newEnd: end,
+        snapMinutes: widget.snapMinutes,
+      );
     });
   }
 
@@ -204,6 +275,7 @@ class _ReportLaneViewState extends State<ReportLaneView> {
     setState(() {
       _dragBase = null;
       _dragPreview = null;
+      _dragInitialPosition = null;
     });
     // A drag that only pushes farther outside the grid changes nothing the
     // user can see, so it must not rewrite the report (that was how a
@@ -219,6 +291,7 @@ class _ReportLaneViewState extends State<ReportLaneView> {
     setState(() {
       _dragBase = null;
       _dragPreview = null;
+      _dragInitialPosition = null;
     });
   }
 
@@ -318,7 +391,12 @@ class _ReportLaneViewState extends State<ReportLaneView> {
                       color: widget.colorFor(block),
                       timeLabel: reportChipTimeLabel(block),
                       selected: block.displayId == widget.selectedId,
-                      adjustable: block.kind != ReportBlockKind.live,
+                      // A slice of an overnight recording is clamped to this
+                      // day, so resizing it would write a truncated interval
+                      // back to the real run. Open it (tap) to correct the
+                      // whole recording instead.
+                      adjustable:
+                          !block.sliced && block.kind != ReportBlockKind.live,
                       visualHeight: chipHeight,
                       onTap: () => widget.onTap(block),
                       onResizeStart: (top) =>
@@ -326,6 +404,15 @@ class _ReportLaneViewState extends State<ReportLaneView> {
                       onResizeUpdate: _updateHandleDrag,
                       onResizeEnd: _endDrag,
                       onResizeCancel: _cancelDrag,
+                      onMoveStart:
+                          block.kind == ReportBlockKind.live || block.sliced
+                          ? null
+                          : (pos) => _beginMoveDrag(block, pxPerMinute, pos),
+                      onMoveUpdate: _updateMoveDrag,
+                      onMoveEnd: _endDrag,
+                      onMoveCancel: _cancelDrag,
+                      moving: _movingId == block.displayId,
+                      onPointerSignal: widget.onPointerSignal,
                       onRecord: widget.onRecord == null || !block.recordable
                           ? null
                           : () => widget.onRecord!(block),

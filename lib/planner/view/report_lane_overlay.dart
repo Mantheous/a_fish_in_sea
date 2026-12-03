@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../service/calendar_report.dart';
@@ -35,6 +36,7 @@ class ReportLaneOverlay extends StatelessWidget {
     required this.selectedId,
     required this.onTap,
     required this.onIntervalChanged,
+    this.onPointerSignal,
     this.onRecord,
     this.onDeleted,
   });
@@ -53,6 +55,9 @@ class ReportLaneOverlay extends StatelessWidget {
 
   /// Vertical scale of the plan grid.
   final double pixelsPerMinute;
+
+  /// Optional signal handler for forwarding wheel scrolls to the plan grid.
+  final ValueChanged<PointerSignalEvent>? onPointerSignal;
 
   final int snapMinutes;
   final double timeRulerWidth;
@@ -111,6 +116,7 @@ class ReportLaneOverlay extends StatelessWidget {
                 startHour: startHour,
                 endHour: endHour,
                 pixelsPerMinute: gridHeight / minutes,
+                onPointerSignal: onPointerSignal,
                 colorFor: colorFor,
                 selectedId: selectedId,
                 snapMinutes: snapMinutes,
