@@ -61,8 +61,7 @@ ReportedEntry? buildPlanCopyEntry(
 bool planEventHasManualReport(
   Map<String, List<ReportedEntry>> reportsByDay,
   String eventId,
-) =>
-    findReportEntryForEvent(reportsByDay, eventId) != null;
+) => findReportEntryForEvent(reportsByDay, eventId) != null;
 
 /// Copies a plan event's planned time into the report store as an
 /// accepted entry, for when the day went as scheduled but nothing was
@@ -135,10 +134,16 @@ class PlanCopyBadge extends StatelessWidget {
     super.key,
     required this.onTapDown,
     required this.onTap,
+    this.compact = false,
   });
 
   final VoidCallback onTapDown;
   final VoidCallback onTap;
+
+  /// Shrinks the badge to fit a short tile. The copy affordance used to be
+  /// dropped entirely below 48px, which is most of a week view — the same
+  /// event would show the button on one day and not the next.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -151,11 +156,11 @@ class PlanCopyBadge extends StatelessWidget {
         child: Semantics(
           button: true,
           label: 'Copy plan to report',
-          child: const Padding(
-            padding: EdgeInsets.all(5),
+          child: Padding(
+            padding: EdgeInsets.all(compact ? 2 : 5),
             child: Icon(
               Icons.content_copy,
-              size: 18,
+              size: compact ? 13 : 18,
               color: Colors.white,
             ),
           ),

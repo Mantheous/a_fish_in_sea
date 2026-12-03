@@ -4,6 +4,7 @@ import '../../nodes/bloc/node_cubit.dart';
 import '../../nodes/service/node_event_link.dart';
 import '../../nodes/service/node_event_sync.dart';
 import '../../reporting/bloc/reporting_cubit.dart';
+import '../../reporting/model/reported_entry.dart';
 import '../bloc/calendar_cubit.dart';
 import 'calendar_report.dart';
 
@@ -213,4 +214,26 @@ bool deleteReportedBlock({
     return true;
   }
   return false;
+}
+
+/// Rewrites the attendance status of the manual report behind [block].
+///
+/// Recorded timer runs have no attendance status (the timer is the
+/// evidence), so they return false and the correction UI hides the
+/// selector for them. Returns true when a record was changed.
+bool setReportedStatus({
+  required ReportingCubit reporting,
+  required ReportBlock block,
+  required ReportStatus status,
+}) {
+  final location = findReportEntryLocationByDisplayId(
+    reporting.state,
+    block.displayId,
+  );
+  if (location == null) return false;
+  final bucket = DateTime.tryParse(location.day);
+  if (bucket == null) return false;
+  if (location.entry.status == status) return false;
+  reporting.upsertEntry(bucket, location.entry.copyWith(status: status));
+  return true;
 }

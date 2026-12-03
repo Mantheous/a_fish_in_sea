@@ -61,6 +61,13 @@ class ReportBlock {
   /// manual entries (reports typed in without a linked task) stay false.
   final bool recordable;
 
+  /// True when this block is a display-only slice of a recording that
+  /// crosses midnight, clamped to one calendar day. It keeps the original
+  /// [displayId], so selecting a slice selects the whole recording, but it
+  /// cannot be dragged: writing the clamped interval back would truncate
+  /// the real run.
+  final bool sliced;
+
   const ReportBlock({
     required this.displayId,
     required this.title,
@@ -72,6 +79,7 @@ class ReportBlock {
     this.status,
     this.sessionId,
     this.recordable = false,
+    this.sliced = false,
   });
 
   ReportBlock copyWith({String? title, DateTime? start, DateTime? end}) =>
@@ -86,6 +94,7 @@ class ReportBlock {
         status: status,
         sessionId: sessionId,
         recordable: recordable,
+        sliced: sliced,
       );
 }
 
@@ -104,6 +113,36 @@ ReportBlock resizedReportBlock(
   var end = newEnd == null ? block.end : snapToInterval(newEnd, snapMinutes);
   if (!end.isAfter(start)) end = start.add(const Duration(minutes: 1));
   return block.copyWith(start: start, end: end);
+}
+
+/// One day's visible part of [block].
+///
+/// Overnight recordings (sleep, late-night work) used to paint only on the
+/// day they started, so the morning after looked empty and the same night
+/// could appear twice. The lane draws a slice per day it covers; the slice
+/// keeps the original id so taps and the panel still resolve to the whole
+/// recording.
+ReportBlock reportBlockSlice(
+  ReportBlock block,
+  DateTime dayStart,
+  DateTime dayEnd,
+) {
+  final start = block.start.isBefore(dayStart) ? dayStart : block.start;
+  final end = block.end.isAfter(dayEnd) ? dayEnd : block.end;
+  if (start == block.start && end == block.end) return block;
+  return ReportBlock(
+    displayId: block.displayId,
+    title: block.title,
+    start: start,
+    end: end,
+    kind: block.kind,
+    eventId: block.eventId,
+    entryId: block.entryId,
+    status: block.status,
+    sessionId: block.sessionId,
+    recordable: block.recordable,
+    sliced: true,
+  );
 }
 
 bool isReportDisplayId(String id) => id.startsWith(reportDisplayIdPrefix);
@@ -268,16 +307,31 @@ List<ReportBlock> buildReportBlocks({
   final emittedAcceptedIds = <String>{};
 
   final blocks = <ReportBlock>[];
-  void emitAccepted(PlannerEvent event, Set<String> recordedDays) {
+  void emitAccepted(
+    PlannerEvent event,
+    List<(DateTime, DateTime)> recordedRanges,
+    Set<String> recordedDays,
+  ) {
     final matches = acceptedByEvent[event.id];
     if (matches == null) return;
     for (final (day, entry) in matches) {
-      if (recordedDays.contains(day)) continue;
-      final displayId = reportAcceptedDisplayIdFor(day, entry.id);
-      if (!emittedAcceptedIds.add(displayId)) continue;
       final end = entry.end.isAfter(entry.start)
           ? entry.end
           : entry.start.add(const Duration(hours: 1));
+      // A stored report is stale once real recording covers the same work.
+      // Two tests for "the same work": the day bucket (a report for a
+      // recurring occurrence outranks a moved interval), and actual
+      // overlap (a sleep run that started before midnight and was saved
+      // under the next morning's bucket used to render twice — once as the
+      // timer run, once as the saved report).
+      final covered =
+          recordedDays.contains(day) ||
+          recordedRanges.any(
+            (range) => entry.start.isBefore(range.$2) && end.isAfter(range.$1),
+          );
+      if (covered) continue;
+      final displayId = reportAcceptedDisplayIdFor(day, entry.id);
+      if (!emittedAcceptedIds.add(displayId)) continue;
       blocks.add(
         ReportBlock(
           displayId: displayId,
@@ -384,14 +438,18 @@ List<ReportBlock> buildReportBlocks({
         );
       }
     }
-    // A saved report belongs to its day bucket, even if its interval was
-    // moved across midnight. Only recordings for that day replace it.
+    // Every real recording on this event, so a saved report that describes
+    // the same work is dropped instead of rendering beside it.
+    final recordedRanges = <(DateTime, DateTime)>[
+      for (final session in sessions) (session.start, session.end),
+      if (liveStart != null) (liveStart, at),
+    ];
     final recordedDays = {
       for (final session in sessions) dayKey(session.start),
       if (liveStart != null) dayKey(liveStart),
     };
 
-    emitAccepted(event, recordedDays);
+    emitAccepted(event, recordedRanges, recordedDays);
   }
   // A manual report can be filed against an all-day task event (the copy
   // action seeds one at 09:00-10:00). All-day rows never enter the timed
@@ -410,13 +468,20 @@ List<ReportBlock> buildReportBlocks({
     ]) {
       if (seen.add(node.id)) linked.add(node);
     }
-    final recordedDays = <String>{
+    final recordedRanges = <(DateTime, DateTime)>[
+      for (final node in linked)
+        for (final session in node.recordedSessions)
+          (session.start, session.end),
+      for (final node in linked)
+        if (node.timerStartedAt != null) (node.timerStartedAt!, at),
+    ];
+    final recordedDays = {
       for (final node in linked)
         for (final session in node.recordedSessions) dayKey(session.start),
       for (final node in linked)
         if (node.timerStartedAt != null) dayKey(node.timerStartedAt!),
     };
-    emitAccepted(event, recordedDays);
+    emitAccepted(event, recordedRanges, recordedDays);
   }
   // Node-only pass: tasks recorded off the calendar (no linked visible
   // event) still produce report blocks, so tracking/reported time shows

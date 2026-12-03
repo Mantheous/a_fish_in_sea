@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../reporting/bloc/places_cubit.dart';
 import '../../reporting/bloc/reporting_cubit.dart';
 import '../../reporting/model/reported_entry.dart';
+import '../../reporting/view/report_time_editor.dart';
 import '../service/calendar_report.dart';
 
 // Hoisted: the card rebuilds with the panel and DateFormat construction
@@ -23,6 +24,9 @@ class SelectedReportCard extends StatelessWidget {
     required this.report,
     this.eventSubject,
     this.onRecord,
+    this.onIntervalChanged,
+    this.onStatusChanged,
+    this.onDelete,
   });
 
   final ReportBlock report;
@@ -35,6 +39,16 @@ class SelectedReportCard extends StatelessWidget {
   /// button (live chips already record, and ownerless reports have no task).
   final VoidCallback? onRecord;
 
+  /// Commits a corrected interval in one write. Null makes the times
+  /// read-only (the narrow detail view has no writer).
+  final void Function(DateTime start, DateTime end)? onIntervalChanged;
+
+  /// Changes a manual report's attendance status.
+  final ValueChanged<ReportStatus>? onStatusChanged;
+
+  /// Removes this recording/manual entry.
+  final VoidCallback? onDelete;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -46,12 +60,12 @@ class SelectedReportCard extends StatelessWidget {
     final showTitle =
         title.isNotEmpty && (eventSubject == null || title != eventSubject);
     final statusBits = <String>[
-      if (status != null) reportStatusLabel(status),
       if (placeName != null && placeName.isNotEmpty) placeName,
       if ((entry?.minutesAtPlace ?? 0) > 0)
         '${entry!.minutesAtPlace}m at place',
     ];
     final canRecord = onRecord != null && !live && report.recordable;
+    final canEditTimes = onIntervalChanged != null && !live;
     return Container(
       key: ValueKey('selected-report:${report.displayId}'),
       padding: const EdgeInsets.all(12),
@@ -116,17 +130,45 @@ class SelectedReportCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-          const SizedBox(height: 4),
-          Text(
-            reportIntervalLabel(report, now: DateTime.now()),
-            style: theme.textTheme.bodySmall,
-          ),
+          const SizedBox(height: 8),
+          if (canEditTimes)
+            ReportTimeEditor(
+              start: report.start,
+              end: report.end,
+              dense: true,
+              onChanged: onIntervalChanged!,
+            )
+          else
+            Text(
+              reportIntervalLabel(report, now: DateTime.now()),
+              style: theme.textTheme.bodySmall,
+            ),
           if (statusBits.isNotEmpty) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: 4),
             Text(
               statusBits.join(' · '),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (status != null && onStatusChanged != null) ...[
+            const SizedBox(height: 8),
+            ReportStatusSelector(status: status, onChanged: onStatusChanged!),
+          ],
+          if (onDelete != null && !live) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: ValueKey('report-delete-card:${report.displayId}'),
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline, size: 16),
+                label: const Text('Delete report'),
+                style: TextButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error,
+                  visualDensity: VisualDensity.compact,
+                ),
               ),
             ),
           ],

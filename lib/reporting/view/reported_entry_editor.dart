@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../planner/bloc/settings_cubit.dart';
 import '../bloc/places_cubit.dart';
 import '../bloc/reporting_cubit.dart';
 import '../model/reported_entry.dart';
-import 'time_range_dial.dart';
+import 'report_time_editor.dart';
 
 Future<void> showReportedEditor(
   BuildContext context, {
@@ -24,6 +23,13 @@ Future<void> showReportedEditor(
   );
 }
 
+/// Correction sheet for a manual report.
+///
+/// The circular dial this used to open made a five-minute fix a precision
+/// drag and hid the calendar behind a sheet. It now carries the same
+/// [ReportTimeEditor] the calendar panel uses — explicit start/end fields
+/// and one-tap nudges — so the same correction looks and behaves the same
+/// wherever the user starts it.
 class _ReportedEditorSheet extends StatefulWidget {
   final DateTime day;
   final ReportedEntry entry;
@@ -37,8 +43,8 @@ class _ReportedEditorSheet extends StatefulWidget {
 class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
   late final TextEditingController _title;
   late ReportStatus _status;
-  late TimeOfDay _start;
-  late TimeOfDay _end;
+  late DateTime _start;
+  late DateTime _end;
   late String? _placeId;
 
   @override
@@ -46,8 +52,8 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
     super.initState();
     _title = TextEditingController(text: widget.entry.title);
     _status = widget.entry.status;
-    _start = TimeOfDay.fromDateTime(widget.entry.start);
-    _end = TimeOfDay.fromDateTime(widget.entry.end);
+    _start = widget.entry.start;
+    _end = widget.entry.end;
     _placeId = widget.entry.placeId;
   }
 
@@ -57,26 +63,9 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
     super.dispose();
   }
 
-  DateTime _at(DateTime original, TimeOfDay time) {
-    // Title/status/place edits must retain the exact stored timestamp,
-    // including its date and sub-minute precision.
-    if (TimeOfDay.fromDateTime(original) == time) return original;
-    return DateTime(
-      original.year,
-      original.month,
-      original.day,
-      time.hour,
-      time.minute,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final places = context.watch<PlacesCubit>().state;
-    var snap = 5;
-    try {
-      snap = context.read<SettingsCubit>().state.snapMinutes;
-    } catch (_) {}
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -89,16 +78,15 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
-            Center(
-              child: TimeRangeDial(
-                start: _start,
-                end: _end,
-                snapMinutes: snap,
-                onStartChanged: (v) => setState(() => _start = v),
-                onEndChanged: (v) => setState(() => _end = v),
-              ),
+            ReportTimeEditor(
+              start: _start,
+              end: _end,
+              onChanged: (start, end) => setState(() {
+                _start = start;
+                _end = end;
+              }),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 12),
             TextField(
               controller: _title,
               decoration: const InputDecoration(
@@ -107,32 +95,17 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<ReportStatus>(
-              initialValue: _status,
-              decoration: const InputDecoration(
-                labelText: 'Marked as',
-                border: OutlineInputBorder(),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Marked as',
+                style: Theme.of(context).textTheme.labelMedium,
               ),
-              items: const [
-                DropdownMenuItem(
-                  value: ReportStatus.attended,
-                  child: Text('Attended'),
-                ),
-                DropdownMenuItem(
-                  value: ReportStatus.partial,
-                  child: Text('Partial'),
-                ),
-                DropdownMenuItem(
-                  value: ReportStatus.missed,
-                  child: Text('Missed'),
-                ),
-                DropdownMenuItem(
-                  value: ReportStatus.extra,
-                  child: Text('Extra'),
-                ),
-              ],
-              onChanged: (v) =>
-                  setState(() => _status = v ?? ReportStatus.attended),
+            ),
+            const SizedBox(height: 4),
+            ReportStatusSelector(
+              status: _status,
+              onChanged: (v) => setState(() => _status = v),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String?>(
@@ -147,26 +120,6 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
                   DropdownMenuItem(value: place.id, child: Text(place.name)),
               ],
               onChanged: (v) => setState(() => _placeId = v),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: _TimeField(
-                    label: 'Start',
-                    value: _start,
-                    onChanged: (v) => setState(() => _start = v),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _TimeField(
-                    label: 'End',
-                    value: _end,
-                    onChanged: (v) => setState(() => _end = v),
-                  ),
-                ),
-              ],
             ),
             const SizedBox(height: 16),
             Row(
@@ -193,20 +146,18 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: () {
-                    var end = _at(widget.entry.end, _end);
-                    final start = _at(widget.entry.start, _start);
-                    if (!end.isAfter(start)) {
-                      // Calendar construction keeps the selected wall time
-                      // across month/year and daylight-saving boundaries.
+                    var end = _end;
+                    if (!end.isAfter(_start)) {
+                      // Keep the selected wall time across a day boundary.
                       end = DateTime(
-                        start.year,
-                        start.month,
-                        start.day + 1,
-                        end.hour,
-                        end.minute,
-                        end.second,
-                        end.millisecond,
-                        end.microsecond,
+                        _start.year,
+                        _start.month,
+                        _start.day + 1,
+                        _end.hour,
+                        _end.minute,
+                        _end.second,
+                        _end.millisecond,
+                        _end.microsecond,
                       );
                     }
                     context.read<ReportingCubit>().upsertEntry(
@@ -217,7 +168,7 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
                             : _title.text.trim(),
                         placeId: _placeId,
                         clearPlaceId: _placeId == null,
-                        start: start,
+                        start: _start,
                         end: end,
                         status: _status,
                       ),
@@ -230,35 +181,6 @@ class _ReportedEditorSheetState extends State<_ReportedEditorSheet> {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _TimeField extends StatelessWidget {
-  final String label;
-  final TimeOfDay value;
-  final ValueChanged<TimeOfDay> onChanged;
-
-  const _TimeField({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InputDecorator(
-      decoration: InputDecoration(labelText: label),
-      child: InkWell(
-        onTap: () async {
-          final picked = await showTimePicker(
-            context: context,
-            initialTime: value,
-          );
-          if (picked != null) onChanged(picked);
-        },
-        child: Text(value.format(context)),
       ),
     );
   }

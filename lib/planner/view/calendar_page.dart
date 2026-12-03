@@ -48,6 +48,7 @@ import 'plan_drag_ghost.dart';
 import 'plan_tile_drag.dart';
 import 'plan_tile_drag_session.dart';
 import 'plan_to_report_copy.dart';
+import 'report_detail_card.dart';
 import 'report_lane_overlay.dart';
 import 'task_tile_helpers.dart';
 import 'tasks_panel.dart';
@@ -185,6 +186,7 @@ class _CalendarPageState extends State<CalendarPage> {
   double _handlePxPerMinute = 1;
   bool _ignoreNativeDragEnd = false;
   bool _isDragging = false;
+
   /// In-flight tile drag (null between drags). Owns the drop-time math and
   /// the ruler/edge auto-scroll; the page only commits the result.
   PlanTileDragSession? _pairedDrag;
@@ -847,6 +849,7 @@ class _CalendarPageState extends State<CalendarPage> {
                                 selectedId:
                                     _selectedReportBlock()?.displayId ??
                                     _selectedReportId,
+                                onPointerSignal: _gridTracker.onPlanPointerSignal,
                                 onIntervalChanged: _adjustReportedInterval,
                                 onRecord: _recordReport,
                                 onDeleted: _deleteReportedBlock,
@@ -1303,10 +1306,9 @@ class _CalendarPageState extends State<CalendarPage> {
                     !event.allDay &&
                     !isReportDisplayId(event.id) &&
                     !isNodeBlockId(event.id) &&
-                    !compactHandles &&
                     _view != CalendarView.month &&
-                    (realHeight.isInfinite || realHeight >= 48) &&
-                    (maxWidth == null || maxWidth >= 48) &&
+                    (realHeight.isInfinite || realHeight >= 20) &&
+                    (maxWidth == null || maxWidth >= 26) &&
                     isCopyablePlanEvent(
                       event,
                       reportedEventIds: reportedEventIds ?? const {},
@@ -1316,6 +1318,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     right: 2,
                     child: PlanCopyBadge(
                       key: ValueKey('plan-copy:${event.id}'),
+                      compact: realHeight.isFinite && realHeight < 48,
                       onTapDown: _suppressNextTap,
                       onTap: () => _copyPlanToReport(event),
                     ),
@@ -1795,10 +1798,17 @@ class _CalendarPageState extends State<CalendarPage> {
     if (direct != null) return direct;
     final eventId = _selectedEventId;
     if (eventId == null) return null;
+    // The recorded block wins over a stored report for the same event: the
+    // user just watched the timer start or stop, and the panel must keep
+    // following the run rather than jumping back to an older saved entry.
+    ReportBlock? stored;
     for (final block in _projection.reportById.values) {
-      if (block.eventId == eventId) return block;
+      if (block.eventId != eventId) continue;
+      if (block.kind == ReportBlockKind.live) return block;
+      if (block.kind == ReportBlockKind.timer) return block;
+      stored ??= block;
     }
-    return null;
+    return stored;
   }
 
   Widget _buildSidePanel(int snap) {
@@ -1828,6 +1838,9 @@ class _CalendarPageState extends State<CalendarPage> {
       onClose: _closeDrawer,
       onReport: _reportEvent,
       onRecordReport: _recordReport,
+      onReportIntervalChanged: _adjustReportedInterval,
+      onReportStatusChanged: _adjustReportStatus,
+      onReportDeleted: _deleteReportedBlock,
     );
   }
 
@@ -1869,6 +1882,19 @@ class _CalendarPageState extends State<CalendarPage> {
             ? null
             : () {
                 _recordReport(selectedReport);
+                Navigator.of(context).pop();
+              },
+        onReportIntervalChanged: selectedReport == null
+            ? null
+            : (start, end) =>
+                  _adjustReportedInterval(selectedReport, start, end),
+        onReportStatusChanged: selectedReport == null
+            ? null
+            : (status) => _adjustReportStatus(selectedReport, status),
+        onReportDeleted: selectedReport == null
+            ? null
+            : () {
+                _deleteReportedBlock(selectedReport);
                 Navigator.of(context).pop();
               },
       );
@@ -2082,6 +2108,28 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         );
     }
+  }
+
+  /// Commits a corrected attendance status for a manual report. Same undo
+  /// affordance as a time correction, because both are the same kind of
+  /// fix ("what actually happened").
+  void _adjustReportStatus(ReportBlock block, ReportStatus status) {
+    var changed = false;
+    try {
+      changed = setReportedStatus(
+        reporting: context.read<ReportingCubit>(),
+        block: block,
+        status: status,
+      );
+    } catch (_) {
+      changed = false;
+    }
+    if (!changed || !mounted) return;
+    showCalendarUndoSnackBar(
+      messenger: ScaffoldMessenger.of(context),
+      message: 'Report marked ${reportStatusLabel(status)}',
+      onUndo: context.read<UndoCubit>().undo,
+    );
   }
 
   /// Starts another recording for the task behind a report chip. Works from

@@ -7,6 +7,7 @@ import '../bloc/calendar_cubit.dart';
 import '../bloc/calendar_panel_cubit.dart';
 import '../model/planner_event.dart';
 import '../service/calendar_report.dart';
+import '../../reporting/model/reported_entry.dart';
 import 'event_editor.dart';
 
 /// Key for the drag handle that resizes the panel.
@@ -51,6 +52,9 @@ class CalendarSidePanel extends StatelessWidget {
     required this.onClose,
     required this.onReport,
     required this.onRecordReport,
+    this.onReportIntervalChanged,
+    this.onReportStatusChanged,
+    this.onReportDeleted,
   });
 
   final CalendarPanelMode mode;
@@ -92,6 +96,17 @@ class CalendarSidePanel extends StatelessWidget {
   /// for the selected report's task.
   final ValueChanged<ReportBlock> onRecordReport;
 
+  /// Corrects the selected report's interval from the detail card.
+  final void Function(ReportBlock block, DateTime start, DateTime end)?
+  onReportIntervalChanged;
+
+  /// Corrects the selected report's attendance status.
+  final void Function(ReportBlock block, ReportStatus status)?
+  onReportStatusChanged;
+
+  /// Deletes the selected report.
+  final ValueChanged<ReportBlock>? onReportDeleted;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -125,7 +140,8 @@ class CalendarSidePanel extends StatelessWidget {
                           else
                             IconButton(
                               tooltip: switch (mode) {
-                                CalendarPanelMode.creating => 'Cancel new event',
+                                CalendarPanelMode.creating =>
+                                  'Cancel new event',
                                 CalendarPanelMode.editing => 'Back to details',
                                 _ => 'Back to tasks',
                               },
@@ -134,7 +150,10 @@ class CalendarSidePanel extends StatelessWidget {
                               onPressed: onBack,
                             ),
                           Expanded(
-                            child: Text(title, style: theme.textTheme.titleMedium),
+                            child: Text(
+                              title,
+                              style: theme.textTheme.titleMedium,
+                            ),
                           ),
                           IconButton(
                             tooltip: 'Close panel',
@@ -164,10 +183,7 @@ class CalendarSidePanel extends StatelessWidget {
                       child: IndexedStack(
                         index: mode == CalendarPanelMode.tasks ? 0 : 1,
                         sizing: StackFit.expand,
-                        children: [
-                          tasksContent,
-                          _buildContent(context),
-                        ],
+                        children: [tasksContent, _buildContent(context)],
                       ),
                     ),
                   ],
@@ -240,8 +256,8 @@ class CalendarSidePanel extends StatelessWidget {
                   'Page with the arrows and the ghost follows. '
                   'Nothing is saved until you press Add.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
               Expanded(
@@ -310,15 +326,26 @@ class CalendarSidePanel extends StatelessWidget {
             onReport: detailEvent.isTask ? () => onReport(detailEvent) : null,
             onClose: onClose,
             report: report,
-            onRecordReport:
-                report == null ? null : () => onRecordReport(report),
+            onRecordReport: report == null
+                ? null
+                : () => onRecordReport(report),
+            onReportIntervalChanged:
+                report == null || onReportIntervalChanged == null
+                ? null
+                : (start, end) => onReportIntervalChanged!(report, start, end),
+            onReportStatusChanged:
+                report == null || onReportStatusChanged == null
+                ? null
+                : (status) => onReportStatusChanged!(report, status),
+            onReportDeleted: report == null || onReportDeleted == null
+                ? null
+                : () => onReportDeleted!(report),
           ),
         );
       },
     );
   }
 }
-
 
 /// The grab strip on the panel's left edge: a resize cursor and a colored
 /// line on hover, horizontal drags resize, double-click resets to the
@@ -368,8 +395,7 @@ class _PanelResizeHandleState extends State<_PanelResizeHandle> {
                 duration: const Duration(milliseconds: 120),
                 width: active ? 3 : 1,
                 height: double.infinity,
-                color:
-                    active ? theme.colorScheme.primary : Colors.transparent,
+                color: active ? theme.colorScheme.primary : Colors.transparent,
               ),
             ),
           ),

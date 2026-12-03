@@ -24,6 +24,7 @@ import '../model/feed.dart';
 import '../model/planner_event.dart';
 import '../model/recurrence.dart';
 import '../model/task_assignee.dart';
+import '../../reporting/model/reported_entry.dart';
 import '../service/calendar_report.dart';
 import '../service/event_reminders.dart';
 import 'event_calendar_policy.dart';
@@ -96,14 +97,26 @@ Future<void> showEventDetail(
   VoidCallback? onReport,
   ReportBlock? report,
   VoidCallback? onRecordReport,
+  void Function(DateTime start, DateTime end)? onReportIntervalChanged,
+  ValueChanged<ReportStatus>? onReportStatusChanged,
+  VoidCallback? onReportDeleted,
 }) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (sheetContext) => _EventDetailSheet(
-      event: event,
-      onReport: onReport,
-      report: report,
-      onRecordReport: onRecordReport,
+    isScrollControlled: true,
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+      ),
+      child: _EventDetailSheet(
+        event: event,
+        onReport: onReport,
+        report: report,
+        onRecordReport: onRecordReport,
+        onReportIntervalChanged: onReportIntervalChanged,
+        onReportStatusChanged: onReportStatusChanged,
+        onReportDeleted: onReportDeleted,
+      ),
     ),
   );
 }
@@ -2540,12 +2553,18 @@ class _EventDetailSheet extends StatelessWidget {
   final VoidCallback? onReport;
   final ReportBlock? report;
   final VoidCallback? onRecordReport;
+  final void Function(DateTime start, DateTime end)? onReportIntervalChanged;
+  final ValueChanged<ReportStatus>? onReportStatusChanged;
+  final VoidCallback? onReportDeleted;
 
   const _EventDetailSheet({
     required this.event,
     this.onReport,
     this.report,
     this.onRecordReport,
+    this.onReportIntervalChanged,
+    this.onReportStatusChanged,
+    this.onReportDeleted,
   });
 
   @override
@@ -2577,6 +2596,9 @@ class _EventDetailSheet extends StatelessWidget {
               onClose: () => Navigator.of(context).pop(),
               report: this.report,
               onRecordReport: onRecordReport,
+              onReportIntervalChanged: onReportIntervalChanged,
+              onReportStatusChanged: onReportStatusChanged,
+              onReportDeleted: onReportDeleted,
             ),
           );
         },
@@ -2598,6 +2620,15 @@ class EventDetailView extends StatelessWidget {
   /// Starts another recording for the report's task.
   final VoidCallback? onRecordReport;
 
+  /// Writes a corrected report interval (drag-free editing in the panel).
+  final void Function(DateTime start, DateTime end)? onReportIntervalChanged;
+
+  /// Changes a manual report's attendance status.
+  final ValueChanged<ReportStatus>? onReportStatusChanged;
+
+  /// Deletes the selected report.
+  final VoidCallback? onReportDeleted;
+
   const EventDetailView({
     super.key,
     required this.event,
@@ -2606,6 +2637,9 @@ class EventDetailView extends StatelessWidget {
     this.onClose,
     this.report,
     this.onRecordReport,
+    this.onReportIntervalChanged,
+    this.onReportStatusChanged,
+    this.onReportDeleted,
   });
 
   @override
@@ -2646,6 +2680,9 @@ class EventDetailView extends StatelessWidget {
               report: report!,
               eventSubject: event.subject,
               onRecord: onRecordReport,
+              onIntervalChanged: onReportIntervalChanged,
+              onStatusChanged: onReportStatusChanged,
+              onDelete: onReportDeleted,
             ),
             const SizedBox(height: 12),
             const Divider(height: 1),

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
-import '../../common/time/local_date.dart';
 import '../../nodes/bloc/node_cubit.dart';
 import '../../nodes/model/node.dart';
 import '../../nodes/service/node_event_link.dart';
@@ -11,11 +10,10 @@ import '../../nodes/view/node_finish_sheet.dart';
 import '../../nodes/view/timer_edit_sheet.dart';
 import '../../reporting/bloc/reporting_cubit.dart';
 import '../bloc/calendar_cubit.dart';
-import '../bloc/settings_cubit.dart';
 import '../model/event_reschedule.dart';
 import '../model/planner_event.dart';
+import '../../reporting/view/report_time_editor.dart';
 import '../service/calendar_report.dart';
-import '../../reporting/view/time_range_dial.dart';
 import 'plan_to_report_copy.dart';
 
 /// Time-tracking sections for the event detail/editor sheets.
@@ -270,8 +268,7 @@ class TimeReportSection extends StatelessWidget {
           ) !=
           null;
     } catch (_) {}
-    final canCopy =
-        !live.allDay && !isTracking && !hasReported && !hasManual;
+    final canCopy = !live.allDay && !isTracking && !hasReported && !hasManual;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -352,10 +349,13 @@ class TimeReportSection extends StatelessWidget {
   }
 }
 
-/// Bottom sheet with the circular [TimeRangeDial] for correcting a
-/// timer-logged interval (`actualStart`/`actualEnd`) on a calendar event.
-/// Saves once via [CalendarCubit.updateEvent], so dragging the handles is
-/// a single undoable change.
+/// Bottom sheet for correcting a timer-logged interval
+/// (`actualStart`/`actualEnd`) on a calendar event.
+///
+/// Carries the shared [ReportTimeEditor] (explicit start/end fields and
+/// one-tap nudges) instead of the old circular dial, so the correction
+/// surface is the same one the report lane and side panel use. Saves once
+/// via [CalendarCubit.setReported], so the fix is a single undoable change.
 Future<void> showAdjustTimerSheet(
   BuildContext context, {
   required String eventId,
@@ -382,10 +382,8 @@ class _AdjustTimerSheet extends StatefulWidget {
 }
 
 class _AdjustTimerSheetState extends State<_AdjustTimerSheet> {
-  late DateTime _day;
-  late int _dayOffset;
-  late TimeOfDay _start;
-  late TimeOfDay _end;
+  late DateTime _start;
+  late DateTime _end;
   bool _ready = false;
 
   @override
@@ -399,18 +397,11 @@ class _AdjustTimerSheetState extends State<_AdjustTimerSheet> {
     final actualEnd = live?.actualEnd ?? live?.end;
     if (actualStart == null || actualEnd == null) {
       final now = DateTime.now();
-      _day = localDay(now);
-      _dayOffset = 0;
-      _start = TimeOfDay.fromDateTime(now);
-      _end = TimeOfDay.fromDateTime(now.add(const Duration(hours: 1)));
+      _start = now;
+      _end = now.add(const Duration(hours: 1));
     } else {
-      _day = localDay(actualStart);
-      final endDay = localDay(actualEnd);
-      // Calendar-day distance: on a 23-hour spring-forward day a fixed
-      // 24h `inDays` rounds an overnight session down to 0.
-      _dayOffset = localDayDistance(_day, endDay).clamp(0, 1);
-      _start = TimeOfDay.fromDateTime(actualStart);
-      _end = TimeOfDay.fromDateTime(actualEnd);
+      _start = actualStart;
+      _end = actualEnd;
     }
     _ready = true;
   }
@@ -418,10 +409,6 @@ class _AdjustTimerSheetState extends State<_AdjustTimerSheet> {
   @override
   Widget build(BuildContext context) {
     if (!_ready) return const SizedBox.shrink();
-    var snap = 5;
-    try {
-      snap = context.read<SettingsCubit>().state.snapMinutes;
-    } catch (_) {}
     return SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -429,17 +416,18 @@ class _AdjustTimerSheetState extends State<_AdjustTimerSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Adjust reported time',
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              'Adjust reported time',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 12),
-            Center(
-              child: TimeRangeDial(
-                start: _start,
-                end: _end,
-                snapMinutes: snap,
-                onStartChanged: (v) => setState(() => _start = v),
-                onEndChanged: (v) => setState(() => _end = v),
-              ),
+            ReportTimeEditor(
+              start: _start,
+              end: _end,
+              onChanged: (start, end) => setState(() {
+                _start = start;
+                _end = end;
+              }),
             ),
             const SizedBox(height: 16),
             Row(
@@ -464,17 +452,11 @@ class _AdjustTimerSheetState extends State<_AdjustTimerSheet> {
                       Navigator.of(context).pop();
                       return;
                     }
-                    final start = DateTime(_day.year, _day.month, _day.day,
-                        _start.hour, _start.minute);
-                    var end = shiftByCalendarDays(
-                      DateTime(_day.year, _day.month, _day.day, _end.hour,
-                          _end.minute),
-                      _dayOffset,
-                    );
-                    if (!end.isAfter(start)) {
-                      end = start.add(minEventDuration);
+                    var end = _end;
+                    if (!end.isAfter(_start)) {
+                      end = _start.add(minEventDuration);
                     }
-                    calendar.setReported(live.id, start, end);
+                    calendar.setReported(live.id, _start, end);
                     Navigator.of(context).pop();
                   },
                   child: const Text('Save'),

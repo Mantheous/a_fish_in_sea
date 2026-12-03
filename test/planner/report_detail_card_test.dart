@@ -77,13 +77,15 @@ void main() {
           ),
           eventSubject: 'Event e1',
           onRecord: () => recorded++,
+          onStatusChanged: (_) {},
         ),
       );
 
       expect(find.text('Report'), findsOneWidget);
       expect(find.text('Read chapter'), findsOneWidget);
       expect(find.text('9:05 AM – 9:50 AM · 45m'), findsOneWidget);
-      expect(find.text('Partially attended'), findsOneWidget);
+      // Status is a chip row now (one tap to correct), not a read-only line.
+      expect(find.text('Partial'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('report-record:report:r1')));
       expect(recorded, 1);
@@ -146,6 +148,92 @@ void main() {
         find.byKey(const ValueKey('report-record:report:live:e1')),
         findsNothing,
       );
+    });
+
+    testWidgets('corrects the interval inline with one-tap nudges', (
+      tester,
+    ) async {
+      DateTime? newStart;
+      DateTime? newEnd;
+      await _pump(
+        tester,
+        SelectedReportCard(
+          report: _block(kind: ReportBlockKind.timer),
+          eventSubject: 'Event e1',
+          onIntervalChanged: (start, end) {
+            newStart = start;
+            newEnd = end;
+          },
+        ),
+      );
+
+      // Explicit start/end fields replace the old read-only range line.
+      expect(find.byKey(const ValueKey('report-time-start')), findsOneWidget);
+      expect(find.byKey(const ValueKey('report-time-end')), findsOneWidget);
+      expect(find.text('9:05 AM'), findsOneWidget);
+      expect(find.text('9:50 AM'), findsOneWidget);
+
+      // Length +15m keeps the start and moves the end.
+      await tester.tap(find.byKey(const ValueKey('report-length:+15')));
+      await tester.pump();
+      expect(newStart, DateTime(2026, 10, 5, 9, 5));
+      expect(newEnd, DateTime(2026, 10, 5, 10, 5));
+    });
+
+    testWidgets('shift nudges move both edges and keep the length', (
+      tester,
+    ) async {
+      DateTime? newStart;
+      DateTime? newEnd;
+      await _pump(
+        tester,
+        SelectedReportCard(
+          report: _block(kind: ReportBlockKind.timer),
+          onIntervalChanged: (start, end) {
+            newStart = start;
+            newEnd = end;
+          },
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('report-shift:-5')));
+      await tester.pump();
+      expect(newStart, DateTime(2026, 10, 5, 9, 0));
+      expect(newEnd, DateTime(2026, 10, 5, 9, 45));
+    });
+
+    testWidgets('status chips correct a manual report', (tester) async {
+      ReportStatus? picked;
+      await _pump(
+        tester,
+        SelectedReportCard(
+          report: _block(
+            kind: ReportBlockKind.accepted,
+            status: ReportStatus.attended,
+          ),
+          onStatusChanged: (status) => picked = status,
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('report-status:missed')));
+      await tester.pump();
+      expect(picked, ReportStatus.missed);
+    });
+
+    testWidgets('delete removes the selected report', (tester) async {
+      var deleted = 0;
+      await _pump(
+        tester,
+        SelectedReportCard(
+          report: _block(kind: ReportBlockKind.timer),
+          onDelete: () => deleted++,
+        ),
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('report-delete-card:report:r1')),
+      );
+      expect(deleted, 1);
     });
   });
 }
