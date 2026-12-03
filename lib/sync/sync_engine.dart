@@ -86,6 +86,7 @@ class SyncEngine {
 
   Timer? _timer;
   bool _running = false;
+  bool _holdNextAutoPull = false;
   int _epoch = 0;
   Future<void>? _accountTransition;
   Future<void>? _accountPreparation;
@@ -149,23 +150,41 @@ class SyncEngine {
   ];
 
   /// Boot: resume retained legacy recording, then sync if signed in.
-  Future<void> boot() async {
+  ///
+  /// [allowInitialPull] is false when this launch could not read
+  /// [SyncMetaCubit] from storage: a pull with no cursor/hashes would see
+  /// local unsynced edits as deletions. Local state is still restored and
+  /// inspectable; an explicit `syncNow()` remains available.
+  Future<void> boot({bool allowInitialPull = true}) async {
     if (_mobileTrackingAvailable) {
       await resumeLegacyTrackingRecording(
         tracking,
         startBackground: _startBackgroundTracking,
       );
     }
-    if (auth.state.isSignedIn) {
+    if (auth.state.isSignedIn && allowInitialPull) {
       await syncNow();
     }
   }
 
+  /// Skips the next timer/mutation-driven sync once. Manual `syncNow()` calls
+  /// are unaffected, so the user can pull deliberately after reviewing data.
+  void holdNextAutoPull() {
+    _holdNextAutoPull = true;
+  }
+
+  void _autoSync() {
+    if (_holdNextAutoPull) {
+      _holdNextAutoPull = false;
+      UsageLog.instance.action('sync.auto.held');
+      return;
+    }
+    if (auth.state.isSignedIn) syncNow();
+  }
+
   void startAutoSync({Duration interval = const Duration(minutes: 5)}) {
     _timer?.cancel();
-    _timer = Timer.periodic(interval, (_) {
-      if (auth.state.isSignedIn) syncNow();
-    });
+    _timer = Timer.periodic(interval, (_) => _autoSync());
   }
 
   void stopAutoSync() {
@@ -200,9 +219,7 @@ class SyncEngine {
     if (!auth.state.isSignedIn) return;
     if (DemoMode.isActive) return;
     _mutationDebounce?.cancel();
-    _mutationDebounce = Timer(mutationDebounce, () {
-      if (auth.state.isSignedIn) syncNow();
-    });
+    _mutationDebounce = Timer(mutationDebounce, _autoSync);
   }
 
   void stopAutoSyncOnChanges() {

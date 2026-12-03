@@ -23,7 +23,38 @@ import 'stable_storage_keys.dart';
 ///
 /// Never deletes anything and never overwrites an existing stable key, so
 /// repeated boots are harmless.
-Future<List<String>> migrateLegacyHydratedKeys(Box<dynamic> box) async {
+///
+/// The small [LegacyHydratedBox] view lets the web recovery path run the
+/// same migration over per-key reads instead of an already-open eager box.
+abstract class LegacyHydratedBox {
+  Iterable<Object> get keys;
+  Object? get(Object key);
+  bool containsKey(Object key);
+  Future<void> put(Object key, Object? value);
+}
+
+class HiveHydratedBox implements LegacyHydratedBox {
+  HiveHydratedBox(this.box);
+
+  final Box<dynamic> box;
+
+  @override
+  Iterable<Object> get keys => box.keys.cast<Object>();
+
+  @override
+  Object? get(Object key) => box.get(key);
+
+  @override
+  bool containsKey(Object key) => box.containsKey(key);
+
+  @override
+  Future<void> put(Object key, Object? value) => box.put(key, value);
+}
+
+Future<List<String>> migrateLegacyHydratedKeys(Box<dynamic> box) =>
+    migrateLegacyHydratedKeysFrom(HiveHydratedBox(box));
+
+Future<List<String>> migrateLegacyHydratedKeysFrom(LegacyHydratedBox box) async {
   final best = <String, _Candidate>{};
   for (final key in box.keys) {
     if (key is! String || StableStorageKeys.all.contains(key)) continue;
