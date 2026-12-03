@@ -239,9 +239,16 @@ class UsageLog {
 
   /// An error type only — never the message/stack, which can contain user
   /// content. [error] is used for its runtime type name.
-  void error(String name, Object error) {
+  void error(String name, Object error) =>
+      errorType(name, error.runtimeType.toString());
+
+  /// Logs a previously captured exception type (e.g. from boot recovery,
+  /// where the exception object is discarded before the log is open).
+  void errorType(String name, String type, {int? count}) {
     if (!_enabled) return;
     final now = DateTime.now().millisecondsSinceEpoch;
+    final sanitized = usageMetaValue(type);
+    if (sanitized == null) return;
     _write(
       UsageEvent(
         id: _nextId(now),
@@ -249,7 +256,10 @@ class UsageLog {
         kind: 'error',
         name: usageName(name),
         screen: _currentScreen ?? '',
-        meta: {'type': usageMetaValue(error.runtimeType.toString())},
+        meta: {
+          'type': sanitized,
+          if (count != null) 'count': count,
+        },
       ),
     );
   }

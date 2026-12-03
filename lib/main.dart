@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:a_fish_in_sea/anki/anki_reports.dart';
 import 'package:a_fish_in_sea/anki/anki_reports_cubit.dart';
 import 'package:a_fish_in_sea/common/persistence/legacy_minified_keys.dart';
+import 'package:a_fish_in_sea/common/persistence/boot_recovery.dart';
+import 'package:a_fish_in_sea/common/persistence/tolerant_hydrated_storage.dart';
 import 'package:a_fish_in_sea/common/time/local_date.dart';
 import 'package:a_fish_in_sea/common/undo/undo_cubit.dart';
 import 'package:a_fish_in_sea/common/usage/usage_log.dart';
@@ -66,20 +68,40 @@ Future<void> main() async {
   tzdata.initializeTimeZones();
   await _initPersistentStorage();
   await UsageLog.instance.open();
+  BootRecovery.instance.reportToUsageLog();
   runApp(const MyApp());
 }
 
 /// Opens the hydrated box once. On web we own the Hive box so the one-time
-/// recovery of pre-minified-key payloads can share it with [HydratedStorage]
-/// (a second handle would keep its own in-memory cache and miss the writes).
+/// recovery of pre-minified-key payloads can share the same per-key readable
+/// snapshot used by HydratedBloc (a second handle would keep its own cache).
 Future<void> _initPersistentStorage() async {
   if (kIsWeb) {
-    final box = await Hive.openBox<dynamic>('hydrated_box');
+    // Lazy open: Hive's web backend reads only the key set here. An eager
+    // openBox issues one IndexedDB getAll() for every value, so a single
+    // unreadable blob rejects the whole box before runApp() (issue #324).
+    final lazyBox = await Hive.openLazyBox<dynamic>('hydrated_box');
+    final snapshot = await readHydratedEntriesPerKey(
+      keys: lazyBox.keys.cast<Object>(),
+      read: (key) => lazyBox.get(key),
+      onSkipped: BootRecovery.instance.record,
+    );
+    Future<void> write(Object key, Object? value) => lazyBox.put(key, value);
+    // HydratedStorage takes a Box, whose read is synchronous. Feed it the
+    // readable values instead; writes still reach the same box for keys
+    // that loaded, never for a skipped one.
+    final storage = TolerantHydratedStorage(
+      snapshot,
+      writer: write,
+      deleter: lazyBox.delete,
+    );
     // Payloads written by release builds before the stable keys landed sit
     // under `minified:<compiler name>`; a deploy renames those classes and
     // orphaned the Tasks views/rules, calendar visibility, and session.
     try {
-      final recovered = await migrateLegacyHydratedKeys(box);
+      final recovered = await migrateLegacyHydratedKeysFrom(
+        SnapshotHydratedBox(snapshot, write),
+      );
       if (recovered.isNotEmpty) {
         debugPrint('[persistence] recovered legacy prefs: $recovered');
       }
@@ -88,7 +110,7 @@ Future<void> _initPersistentStorage() async {
       debugPrint('[persistence] legacy prefs recovery skipped: $error');
     }
     // ignore: invalid_use_of_visible_for_testing_member
-    HydratedBloc.storage = HydratedStorage(box);
+    HydratedBloc.storage = storage;
     return;
   }
   HydratedBloc.storage = await HydratedStorage.build(
@@ -293,7 +315,15 @@ class _SyncBootstrapState extends State<_SyncBootstrap>
     _goalLinks = RecurringGoalCoordinator(context.read<NodeCubit>(),
         context.read<CalendarCubit>(), context.read<TransactionsCubit>());
     _engine = context.read<SyncEngine>();
-    _engine!.boot();
+    // Unreadable sync meta means no cursor/hashes/account snapshots: a pull
+    // would look at unsynced local edits as deletions. Boot anyway, but do
+    // not let the first automatic sync clobber them (issue #324).
+    _engine!.boot(
+      allowInitialPull: !BootRecovery.instance.syncMetaUnreadable,
+    );
+    if (BootRecovery.instance.syncMetaUnreadable) {
+      _engine!.holdNextAutoPull();
+    }
     _engine!.startAutoSync();
     _engine!.startAutoSyncOnChanges();
     WidgetsBinding.instance.addObserver(this);
@@ -362,7 +392,9 @@ class _SyncBootstrapState extends State<_SyncBootstrap>
         ),
       ],
       child: MaterialApp(
-        builder: (context, child) => AccountTransitionGate(child: child!),
+        builder: (context, child) => AccountTransitionGate(
+          child: BootRecoveryNotice(child: child!),
+        ),
         scaffoldMessengerKey: EventReminderService.messengerKey,
         debugShowCheckedModeBanner: false,
         title: 'a fish in sea',
