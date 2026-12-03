@@ -1,4 +1,5 @@
 import '../model/planner_event.dart';
+import 'event_recording_state.dart';
 
 /// Keeps user-owned metadata when a fresh feed copy replaces an event.
 PlannerEvent preserveLocalFeedMetadata(
@@ -23,26 +24,20 @@ PlannerEvent preserveLocalFieldsOnWrite(
   final base = fresh.colorValue == null && local.colorValue != null
       ? fresh.copyWith(colorValue: local.colorValue)
       : fresh;
+  final merged = base.copyWith(
+    isTask: local.isTask,
+    done: local.done,
+    completedAt: local.completedAt,
+    clearCompletedAt: !local.done || local.completedAt == null,
+    taskId: local.taskId,
+    clearTaskId: local.taskId == null,
+    placeId: local.placeId,
+    clearPlaceId: local.placeId == null,
+    assignees: local.assignees,
+    failed: local.failed,
+  );
   return preserveLocalFeedMetadata(
-    base.copyWith(
-      isTask: local.isTask,
-      done: local.done,
-      completedAt: local.completedAt,
-      clearCompletedAt: !local.done || local.completedAt == null,
-      taskId: local.taskId,
-      clearTaskId: local.taskId == null,
-      placeId: local.placeId,
-      clearPlaceId: local.placeId == null,
-      assignees: local.assignees,
-      sessions: local.sessions,
-      actualStart: local.actualStart,
-      clearActualStart: local.actualStart == null,
-      actualEnd: local.actualEnd,
-      clearActualEnd: local.actualEnd == null,
-      timerStartedAt: local.timerStartedAt,
-      clearTimerStartedAt: local.timerStartedAt == null,
-      failed: local.failed,
-    ),
+    carryRecordingState(local, merged),
     local,
   );
 }

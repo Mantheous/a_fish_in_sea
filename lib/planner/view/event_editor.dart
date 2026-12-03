@@ -26,6 +26,7 @@ import '../model/recurrence.dart';
 import '../model/task_assignee.dart';
 import '../../reporting/model/reported_entry.dart';
 import '../service/calendar_report.dart';
+import '../service/event_recording_state.dart';
 import '../service/event_reminders.dart';
 import 'event_calendar_policy.dart';
 import 'event_editor_actions.dart';
@@ -1276,8 +1277,8 @@ class EventEditorFormState extends State<EventEditorForm> {
   /// calendar, or between two Google calendars. Implemented as create in
   /// the destination + delete from the source using the existing push
   /// endpoints, so no server change is needed. Local-only state (task
-  /// flag, people, place) is re-asserted on the new copy; backing tasks
-  /// for the old id are removed.
+  /// flag, people, place) is re-asserted on the new copy; recorded time is
+  /// carried over from [base]; backing tasks for the old id are removed.
   Future<void> _moveEvent(
     BuildContext context, {
     required PlannerEvent base,
@@ -1305,23 +1306,26 @@ class EventEditorFormState extends State<EventEditorForm> {
       final now = DateTime.now();
       final completedAt =
           done ? (base.done ? base.completedAt ?? now : now) : null;
-      final local = PlannerEvent(
-        id: 'evt:${DateTime.now().microsecondsSinceEpoch}',
-        subject: subject,
-        notes: notes,
-        location: location,
-        start: start,
-        end: end,
-        allDay: _allDay,
-        recurrenceRule: rule,
-        taskId: _sourceTaskId,
-        isTask: _isTask,
-        done: done,
-        completedAt: completedAt,
-        placeId: _placeId,
-        assignees: List.of(_people),
-        reminderMinutesBefore:
-            _reminderMinutesBefore ?? base.reminderMinutesBefore,
+      final local = carryRecordingState(
+        base,
+        PlannerEvent(
+          id: 'evt:${DateTime.now().microsecondsSinceEpoch}',
+          subject: subject,
+          notes: notes,
+          location: location,
+          start: start,
+          end: end,
+          allDay: _allDay,
+          recurrenceRule: rule,
+          taskId: _sourceTaskId,
+          isTask: _isTask,
+          done: done,
+          completedAt: completedAt,
+          placeId: _placeId,
+          assignees: List.of(_people),
+          reminderMinutesBefore:
+              _reminderMinutesBefore ?? base.reminderMinutesBefore,
+        ),
       );
       setState(() => _saving = true);
       calendarCubit.addEvent(local);
@@ -1367,23 +1371,26 @@ class EventEditorFormState extends State<EventEditorForm> {
       return;
     }
     final now = DateTime.now();
-    final draft = PlannerEvent(
-      id: 'evt:${DateTime.now().microsecondsSinceEpoch}',
-      subject: subject,
-      notes: notes,
-      location: location,
-      start: start,
-      end: end,
-      allDay: _allDay,
-      recurrenceRule: rule,
-      taskId: _sourceTaskId,
-      isTask: _isTask,
-      done: done,
-      completedAt: done ? (base.done ? base.completedAt ?? now : now) : null,
-      placeId: _placeId,
-      assignees: List.of(_people),
-      reminderMinutesBefore:
-          _reminderMinutesBefore ?? base.reminderMinutesBefore,
+    final draft = carryRecordingState(
+      base,
+      PlannerEvent(
+        id: 'evt:${DateTime.now().microsecondsSinceEpoch}',
+        subject: subject,
+        notes: notes,
+        location: location,
+        start: start,
+        end: end,
+        allDay: _allDay,
+        recurrenceRule: rule,
+        taskId: _sourceTaskId,
+        isTask: _isTask,
+        done: done,
+        completedAt: done ? (base.done ? base.completedAt ?? now : now) : null,
+        placeId: _placeId,
+        assignees: List.of(_people),
+        reminderMinutesBefore:
+            _reminderMinutesBefore ?? base.reminderMinutesBefore,
+      ),
     );
     setState(() => _saving = true);
     final result =
@@ -1403,6 +1410,7 @@ class EventEditorFormState extends State<EventEditorForm> {
     _applyLocalAssignees(newId);
     _restorePlaceId(newId);
     _restoreReminder(newId);
+    _restoreRecordingState(newId, base);
     _mirrorAssigneesToSourceTask();
     _applyTaskLinkPostSync(newId);
     await EventReminderService.scheduleReminder(
@@ -1474,6 +1482,24 @@ class EventEditorFormState extends State<EventEditorForm> {
     final synced = calendar.byId(eventId);
     if (synced == null || synced.reminderMinutesBefore == reminder) return;
     calendar.updateEvent(synced.copyWith(reminderMinutesBefore: reminder));
+  }
+
+  /// Re-asserts the original event's recorded time on the freshly synced
+  /// Google copy. Write responses are server-shaped (and a concurrent feed
+  /// sync can land after the write), so the destination would otherwise
+  /// lose its sessions and any running timer when the old row is deleted.
+  void _restoreRecordingState(String eventId, PlannerEvent source) {
+    CalendarCubit calendar;
+    try {
+      calendar = context.read<CalendarCubit>();
+    } catch (_) {
+      return;
+    }
+    final synced = calendar.byId(eventId);
+    if (synced == null) return;
+    final restored = carryRecordingState(source, synced);
+    if (restored == synced) return;
+    calendar.updateEvent(restored);
   }
 
   static bool _sameOpt(String? a, String? b) => (a ?? '') == (b ?? '');
