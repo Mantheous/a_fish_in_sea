@@ -243,7 +243,8 @@ class FeedCubit extends RevertableHydratedCubit<List<Feed>> {
 
   bool isEventEditable(PlannerEvent event) {
     if (!event.isFromFeed) return true;
-    return isRemoteEditable(event);
+    return isRemoteEditable(event) ||
+        isLocallySchedulableAssignment(event, byId(event.feedId!));
   }
 
   Feed? _googleFeedFor(PlannerEvent event) {
