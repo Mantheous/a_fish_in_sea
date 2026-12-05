@@ -182,9 +182,31 @@ class SyncEngine {
     if (auth.state.isSignedIn) syncNow();
   }
 
-  void startAutoSync({Duration interval = const Duration(minutes: 5)}) {
+  /// Foreground refresh cadence. Agent/MCP writes land on the server and
+  /// used to wait for the next manual sync (or five minutes) before the app
+  /// showed them. Two minutes keeps planning against app state usable
+  /// without hammering the server; returning to the app refreshes at once.
+  static const Duration defaultAutoSyncInterval = Duration(minutes: 2);
+
+  void startAutoSync({Duration interval = defaultAutoSyncInterval}) {
     _timer?.cancel();
     _timer = Timer.periodic(interval, (_) => _autoSync());
+  }
+
+  DateTime? _lastResumeSync;
+
+  /// Cheap "did anything change while I was away?" pull when the app comes
+  /// back to the foreground. Throttled so rapid focus flips (switching
+  /// windows, closing a picker) cannot stack requests.
+  Future<void> syncOnResume({
+    Duration minGap = const Duration(seconds: 15),
+  }) async {
+    if (!auth.state.isSignedIn) return;
+    final now = DateTime.now();
+    final last = _lastResumeSync;
+    if (last != null && now.difference(last) < minGap) return;
+    _lastResumeSync = now;
+    await syncNow();
   }
 
   void stopAutoSync() {
