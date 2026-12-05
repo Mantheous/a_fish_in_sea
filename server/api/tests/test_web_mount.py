@@ -105,3 +105,23 @@ def test_spa_fallback_blocks_path_traversal_and_symlinks(monkeypatch, tmp_path):
         ):
             r = client.get(attack)
             assert "super-secret-value" not in r.text, attack
+
+
+def test_web_build_dir_explicit_configuration_wins(tmp_path, monkeypatch):
+    """A deployment worktree can point the server at the real bundle."""
+    from app.main import resolve_web_build_dir
+
+    monkeypatch.setenv("WEB_BUILD_DIR", str(tmp_path / "bundle"))
+    assert resolve_web_build_dir() == (tmp_path / "bundle").resolve()
+    # Explicit argument (the settings value) beats the environment.
+    other = tmp_path / "from-settings"
+    assert resolve_web_build_dir(str(other)) == other.resolve()
+
+
+def test_web_build_dir_falls_back_to_repo_build(monkeypatch):
+    from app.main import resolve_web_build_dir
+
+    monkeypatch.delenv("WEB_BUILD_DIR", raising=False)
+    resolved = resolve_web_build_dir("")
+    assert resolved.name == "web"
+    assert resolved.parent.name == "build"

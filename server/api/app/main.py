@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -78,9 +79,23 @@ class _SecurityHeaders:
 
         await self.app(scope, receive, _send)
 # has run. Served same-origin so the web app needs no CORS at all.
-WEB_BUILD_DIR = (
-    Path(__file__).parent.parent.parent.parent / "build" / "web"
-).resolve()
+def resolve_web_build_dir(configured: str | None = None) -> Path:
+    """Where the Flutter bundle lives.
+
+    Explicit configuration wins (``WEB_BUILD_DIR`` env var or the
+    ``web_build_dir`` setting), so a server started from a deployment
+    worktree can serve the real bundle instead of silently 404-ing every
+    page. Empty falls back to ``<repo>/build/web``.
+    """
+    configured = (configured or os.environ.get("WEB_BUILD_DIR", "")).strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path(__file__).parent.parent.parent.parent / "build" / "web").resolve()
+
+
+logger = logging.getLogger(__name__)
+
+WEB_BUILD_DIR = resolve_web_build_dir(get_settings().web_build_dir)
 
 
 @asynccontextmanager
@@ -171,6 +186,14 @@ def _mount_web(app: FastAPI) -> None:
     """
     index = WEB_BUILD_DIR / "index.html"
     if not index.is_file():
+        # Loud, greppable, and names the path that was actually tried: a
+        # deploy from a worktree used to unmount the app and serve API 404s
+        # at /fish/ with nothing in the log explaining why.
+        logger.error(
+            "Flutter web bundle missing at %s; /fish/ will return 404. "
+            "Set WEB_BUILD_DIR to the checkout that contains build/web.",
+            WEB_BUILD_DIR,
+        )
         return
     for asset in ("flutter.js", "main.dart.js", "manifest.json", "favicon.png",
                   "icons", "assets", "canvaskit"):

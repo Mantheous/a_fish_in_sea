@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 30
 
+    # Absolute path of the Flutter web bundle the API serves. Empty means
+    # "<repo>/build/web". A deployment worktree has no build/web of its
+    # own, so point this at the checkout that actually holds the bundle
+    # instead of relying on the server's cwd.
+    web_build_dir: str = ""
+
     cors_origins: str = "*"  # comma-separated or "*"
     # Explicit hosts/origins for MCP DNS-rebinding protection. Include the
     # public reverse-proxy hostname when exposing the endpoint remotely.
