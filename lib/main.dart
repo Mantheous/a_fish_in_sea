@@ -359,6 +359,9 @@ class _SyncBootstrapState extends State<_SyncBootstrap>
         try {
           context.read<AnkiReportsCubit>().refresh();
         } catch (_) {}
+        // Pick up changes another client (or an agent writing through the
+        // API/MCP) made while this window was in the background.
+        unawaited(_engine?.syncOnResume() ?? Future<void>.value());
         break;
       case AppLifecycleState.inactive:
         break;
