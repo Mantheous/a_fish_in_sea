@@ -157,7 +157,7 @@ void main() {
     source.dispose();
   });
 
-  test('one edit removes and adds only the changed event', () {
+  test('one edit resets instead of an unresolvable remove', () {
     final events = List.generate(1000, (i) => _event('$i'));
     final source = PlannerCalendarDataSource(events, const {});
     final notifications = <(CalendarDataSourceAction, List<dynamic>)>[];
@@ -167,12 +167,12 @@ void main() {
     );
     final next = [...events]..[500] = moved;
     source.update(next, const {});
-    expect(notifications.map((e) => e.$1), [
-      CalendarDataSourceAction.remove,
-      CalendarDataSourceAction.add,
-    ]);
-    expect(notifications.first.$2, [events[500]]);
-    expect(notifications.last.$2, [moved]);
+    // Syncfusion resolves a removal with `appointments.indexOf(event)`, and
+    // the data source has already swapped to `next` by then, so a remove can
+    // never match: the edited appointment would linger as an invisible but
+    // tappable block. Any removal therefore resets the whole source.
+    expect(notifications.map((e) => e.$1), [CalendarDataSourceAction.reset]);
+    expect(notifications.single.$2, next);
     expect(source.getStartTime(500), moved.start);
     notifications.clear();
     source.update([...next], const {});

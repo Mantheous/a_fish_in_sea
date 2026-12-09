@@ -2570,10 +2570,15 @@ class _CalendarPageState extends State<CalendarPage> {
           : null;
       if (raw is PlannerEvent && raw.id == calendarDraftEventId) return;
       if (raw is PlannerEvent && isReportDisplayId(raw.id)) {
-        _openReport(raw.id);
-        return;
-      }
-      if (raw is PlannerEvent && isNodeBlockId(raw.id)) {
+        // Only route to a report this projection still draws. A report
+        // appointment left behind by an older data source is not on screen,
+        // so a tap that lands on it means the tile underneath was hit — let
+        // that tile's event open instead of a phantom report editor.
+        if (_projection.reportById.containsKey(raw.id)) {
+          _openReport(raw.id);
+          return;
+        }
+      } else if (raw is PlannerEvent && isNodeBlockId(raw.id)) {
         _openNodeBlock(raw.id);
         return;
       }

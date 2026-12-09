@@ -75,17 +75,16 @@ class PlannerCalendarDataSource extends CalendarDataSource {
     feedColors = nextFeedColors;
     colorCache = nextColorCache;
     appointments = _events;
-    // Small edits should convert only changed appointments. Bulk imports
-    // use reset to avoid the library's remove loop scanning N times.
-    if (colorsChanged || removed.length + added.length > 32) {
+    // Syncfusion resolves a removal with `appointments.indexOf(event)`, and
+    // `_events` is already the *next* list here, so a removed appointment can
+    // never be found. Leave it to the library and the stale appointment stays
+    // in the calendar: invisible but still hit-testable, swallowing taps
+    // (report blocks turning into full-cell tap traps after leaving Plans
+    // mode). Additions are safe — those objects are in `nextEvents`.
+    if (colorsChanged || removed.isNotEmpty || added.length > 32) {
       notifyListeners(CalendarDataSourceAction.reset, nextEvents);
-    } else {
-      if (removed.isNotEmpty) {
-        notifyListeners(CalendarDataSourceAction.remove, removed);
-      }
-      if (added.isNotEmpty) {
-        notifyListeners(CalendarDataSourceAction.add, added);
-      }
+    } else if (added.isNotEmpty) {
+      notifyListeners(CalendarDataSourceAction.add, added);
     }
   }
 
