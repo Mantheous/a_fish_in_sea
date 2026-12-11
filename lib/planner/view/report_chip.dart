@@ -79,6 +79,8 @@ class ReportChip extends StatelessWidget {
     final live = block.kind == ReportBlockKind.live;
     final title = block.title.isEmpty ? 'Report' : block.title;
     return Semantics(
+      container: true,
+      explicitChildNodes: true,
       button: true,
       selected: selected,
       label: '$title · $timeLabel',
